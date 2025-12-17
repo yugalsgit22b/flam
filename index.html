@@ -1,0 +1,445 @@
+
+ <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bézier Physics Assignment</title>
+    <style>
+        /* --- PROFESSIONAL LAB THEME --- */
+        @import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;600&family=Inter:wght@400;600&display=swap');
+
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+
+        body {
+            background-color: #f0f2f5; /* Light Grey Clean Background */
+            color: #1a202c;
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+        }
+
+        /* Canvas Layer */
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0; left: 0;
+            cursor: crosshair;
+        }
+
+        /* Controls Card */
+        .card {
+            position: fixed;
+            top: 24px;
+            left: 24px;
+            width: 320px;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 24px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            z-index: 10;
+        }
+
+        .card h2 {
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #64748b;
+            margin-bottom: 20px;
+            border-bottom: 2px solid #3b82f6;
+            padding-bottom: 8px;
+            display: inline-block;
+        }
+
+        /* Control Rows */
+        .control-row {
+            margin-bottom: 18px;
+        }
+
+        label {
+            display: flex;
+            justify-content: space-between;
+            font-size: 13px;
+            font-weight: 600;
+            color: #334155;
+            margin-bottom: 8px;
+            font-family: 'Roboto Mono', monospace;
+        }
+
+        /* Styled Range Slider */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            height: 6px;
+            background: #e2e8f0;
+            border-radius: 3px;
+            outline: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 18px;
+            height: 18px;
+            background: #3b82f6; /* Blue thumb */
+            border-radius: 50%;
+            cursor: pointer;
+            border: 2px solid #fff;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+            transition: transform 0.1s;
+        }
+        input[type=range]::-webkit-slider-thumb:active {
+            transform: scale(1.2);
+            background: #2563eb;
+        }
+
+        /* Legend/Instructions */
+        .instructions {
+            margin-top: 24px;
+            padding-top: 16px;
+            border-top: 1px solid #f1f5f9;
+            font-size: 12px;
+            color: #64748b;
+            line-height: 1.5;
+        }
+        .badge {
+            display: inline-block;
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            margin-right: 6px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="card">
+        <h2>Simulation Parameters</h2>
+        
+        <div class="control-row">
+            <label>Tension (Spring) <span id="kVal">250</span></label>
+            <input type="range" id="kRange" min="100" max="600" value="250">
+        </div>
+
+        <div class="control-row">
+            <label>Friction (Damping) <span id="dVal">15</span></label>
+            <input type="range" id="dRange" min="5" max="50" value="15">
+        </div>
+
+        <div class="control-row">
+            <label>Gravity Force <span id="gVal">80</span></label>
+            <input type="range" id="gRange" min="0" max="200" value="80">
+        </div>
+
+        <div class="instructions">
+            <div><span class="badge" style="background:#f59e0b"></span> Drag <strong>Orange Points</strong> to move.</div>
+            <div style="margin-top:6px;"><span class="badge" style="background:#ef4444"></span> <strong>Red Lines</strong> show Tangents.</div>
+            <div style="margin-top:10px; font-style: italic;">* Dragging one point locks the other for stability.</div>
+        </div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <script>
+        // --- 1. SETUP ---
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        let width, height;
+        const config = {
+            k: 250,         // Spring Stiffness
+            damping: 15,    // Friction
+            gravity: 80,    // Sagging
+            tangentLen: 60  // Visual length of tangent lines
+        };
+
+        // --- 2. PHYSICS CLASS ---
+        class Point {
+            constructor(x, y, isFixed) {
+                this.x = x;
+                this.y = y;
+                this.vx = 0;
+                this.vy = 0;
+                this.isFixed = isFixed;
+                this.isLocked = false; // Temp lock during interaction
+            }
+
+            update(dt, forceX, forceY) {
+                // If point is Fixed (endpoints) OR Locked (during drag), don't move
+                if (this.isFixed || this.isLocked) {
+                    this.vx = 0;
+                    this.vy = 0;
+                    return;
+                }
+
+                // Euler Integration
+                // Mass is 1, so a = F
+                this.vx += forceX * dt;
+                this.vy += forceY * dt;
+
+                this.x += this.vx * dt;
+                this.y += this.vy * dt;
+            }
+        }
+
+        // Initialize Points
+        let points = [];
+        
+        function init() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+
+            // Create 4 points centered
+            const margin = width * 0.15;
+            const cy = height * 0.5;
+            
+            points = [
+                new Point(margin, cy, true),                    // P0 (Fixed)
+                new Point(margin + (width-2*margin)*0.33, cy, false), // P1 (Dynamic)
+                new Point(margin + (width-2*margin)*0.66, cy, false), // P2 (Dynamic)
+                new Point(width - margin, cy, true)             // P3 (Fixed)
+            ];
+        }
+
+        // --- 3. MATH (Bézier & Physics) ---
+
+        // Cubic Bézier Formula
+        function getPos(t, p0, p1, p2, p3) {
+            const u = 1 - t;
+            const tt = t*t, uu = u*u;
+            const uuu = uu*u, ttt = tt*t;
+
+            const x = uuu*p0.x + 3*uu*t*p1.x + 3*u*tt*p2.x + ttt*p3.x;
+            const y = uuu*p0.y + 3*uu*t*p1.y + 3*u*tt*p2.y + ttt*p3.y;
+            return {x, y};
+        }
+
+        // Derivative for Tangents
+        function getTan(t, p0, p1, p2, p3) {
+            const u = 1 - t;
+            const a = 3*u*u, b = 6*u*t, c = 3*t*t;
+
+            const tx = a*(p1.x-p0.x) + b*(p2.x-p1.x) + c*(p3.x-p2.x);
+            const ty = a*(p1.y-p0.y) + b*(p2.y-p1.y) + c*(p3.y-p2.y);
+            return {x: tx, y: ty};
+        }
+
+        // --- 4. ANIMATION LOOP ---
+
+        let lastTime = 0;
+        let draggingPoint = null;
+
+        function loop(timestamp) {
+            if (!lastTime) lastTime = timestamp;
+            const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+            lastTime = timestamp;
+
+            updatePhysics(dt);
+            render();
+            requestAnimationFrame(loop);
+        }
+
+        function updatePhysics(dt) {
+            const p0=points[0], p1=points[1], p2=points[2], p3=points[3];
+            
+            // Rest lengths (target distances between points)
+            const restLen = (width * 0.7) / 3; 
+
+            // Initialize forces
+            let forces = [ {x:0, y:0}, {x:0, y:0}, {x:0, y:0}, {x:0, y:0} ];
+
+            // 1. Gravity (Pull down)
+            forces[1].y += config.gravity * 3;
+            forces[2].y += config.gravity * 3;
+
+            // 2. Spring Forces (Chain: P0-P1-P2-P3)
+            function spring(iA, iB) {
+                const A = points[iA], B = points[iB];
+                const dx = B.x - A.x, dy = B.y - A.y;
+                const dist = Math.hypot(dx, dy);
+                const stretch = dist - restLen;
+                
+                const f = config.k * stretch;
+                const nx = dx/dist, ny = dy/dist;
+
+                forces[iA].x += f * nx; forces[iA].y += f * ny;
+                forces[iB].x -= f * nx; forces[iB].y -= f * ny;
+            }
+
+            spring(0, 1);
+            spring(1, 2); // Connected!
+            spring(2, 3);
+
+            // 3. Apply Forces & Damping
+            for(let i=1; i<=2; i++) {
+                // Dragging Logic: If dragging P1, move it with mouse, physics ignored
+                if(points[i] === draggingPoint) {
+                    points[i].vx = 0; 
+                    points[i].vy = 0;
+                    continue;
+                }
+
+                forces[i].x -= config.damping * points[i].vx;
+                forces[i].y -= config.damping * points[i].vy;
+                
+                points[i].update(dt, forces[i].x, forces[i].y);
+            }
+        }
+
+        // --- 5. RENDER ---
+
+        function render() {
+            // Background
+            ctx.fillStyle = '#f0f2f5';
+            ctx.fillRect(0, 0, width, height);
+
+            // Draw Subtle Grid
+            ctx.strokeStyle = 'rgba(0,0,0,0.05)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for(let x=0; x<width; x+=40) { ctx.moveTo(x,0); ctx.lineTo(x,height); }
+            for(let y=0; y<height; y+=40) { ctx.moveTo(0,y); ctx.lineTo(width,y); }
+            ctx.stroke();
+
+            const p0=points[0], p1=points[1], p2=points[2], p3=points[3];
+
+            // Draw Control Lines (Dotted)
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
+            ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y);
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.setLineDash([6, 6]);
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Draw Tangents (Math Requirement)
+            ctx.strokeStyle = '#ef4444'; // Red
+            ctx.lineWidth = 2;
+            for(let t=0.1; t<1; t+=0.1) {
+                const pos = getPos(t, p0, p1, p2, p3);
+                const tan = getTan(t, p0, p1, p2, p3);
+                const mag = Math.hypot(tan.x, tan.y);
+                const nx = (tan.x/mag) * (config.tangentLen/2);
+                const ny = (tan.y/mag) * (config.tangentLen/2);
+                
+                ctx.beginPath();
+                ctx.moveTo(pos.x - nx, pos.y - ny);
+                ctx.lineTo(pos.x + nx, pos.y + ny);
+                ctx.stroke();
+
+                // Small dot at tangent center
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, 2, 0, Math.PI*2);
+                ctx.fillStyle = '#ef4444';
+                ctx.fill();
+            }
+
+            // Draw The Rope (Thick & Smooth)
+            ctx.beginPath();
+            // Shadow
+            ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+            ctx.lineWidth = 10;
+            for(let t=0; t<=1; t+=0.01) {
+                const pos = getPos(t, p0, p1, p2, p3);
+                if(t===0) ctx.moveTo(pos.x, pos.y+5); else ctx.lineTo(pos.x, pos.y+5);
+            }
+            ctx.stroke();
+
+            // Main Rope
+            ctx.beginPath();
+            ctx.strokeStyle = '#1e293b'; // Dark Slate
+            ctx.lineWidth = 6;
+            ctx.lineCap = 'round';
+            for(let t=0; t<=1; t+=0.01) {
+                const pos = getPos(t, p0, p1, p2, p3);
+                if(t===0) ctx.moveTo(pos.x, pos.y); else ctx.lineTo(pos.x, pos.y);
+            }
+            ctx.stroke();
+
+            // Draw Points
+            points.forEach((p, i) => {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, i===1||i===2 ? 10 : 6, 0, Math.PI*2);
+                if(i===1||i===2) {
+                    ctx.fillStyle = '#f59e0b'; // Dynamic = Orange
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 3;
+                } else {
+                    ctx.fillStyle = '#64748b'; // Fixed = Grey
+                    ctx.strokeStyle = 'transparent';
+                }
+                ctx.fill();
+                ctx.stroke();
+            });
+        }
+
+        // --- 6. INTERACTION ---
+
+        window.addEventListener('resize', init);
+
+        canvas.addEventListener('mousedown', e => {
+            const rect = canvas.getBoundingClientRect();
+            const mx = e.clientX - rect.left;
+            const my = e.clientY - rect.top;
+
+            // Check distance to P1 or P2
+            [1, 2].forEach(i => {
+                const d = Math.hypot(points[i].x - mx, points[i].y - my);
+                if (d < 30) {
+                    draggingPoint = points[i];
+                    
+                    // --- KEY FIX FOR YOU ---
+                    // When dragging P1, lock P2. When dragging P2, lock P1.
+                    // This ensures the other point NEVER moves while you drag.
+                    const otherPointIdx = (i === 1) ? 2 : 1;
+                    points[otherPointIdx].isLocked = true;
+                }
+            });
+        });
+
+        window.addEventListener('mousemove', e => {
+            if (draggingPoint) {
+                const rect = canvas.getBoundingClientRect();
+                draggingPoint.x = e.clientX - rect.left;
+                draggingPoint.y = e.clientY - rect.top;
+                // Reset velocity to prevent shooting off when released
+                draggingPoint.vx = 0;
+                draggingPoint.vy = 0;
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            draggingPoint = null;
+            // Unlock everything
+            points.forEach(p => p.isLocked = false);
+        });
+
+        // UI Listeners
+        const getVal = id => parseInt(document.getElementById(id).value);
+        const setTxt = (id, val) => document.getElementById(id).innerText = val;
+
+        document.getElementById('kRange').oninput = e => { config.k = parseInt(e.target.value); setTxt('kVal', config.k); };
+        document.getElementById('dRange').oninput = e => { config.damping = parseInt(e.target.value); setTxt('dVal', config.damping); };
+        document.getElementById('gRange').oninput = e => { config.gravity = parseInt(e.target.value); setTxt('gVal', config.gravity); };
+
+        // Start
+        init();
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html> 
+ 
+
+
+
+
+
+
+
+
+
+
+
+
